@@ -5,8 +5,8 @@ import re
 import core.core as core
 from core.matching import findBestMatch
 client_name = "smartcv-ggst"
-config = configparser.ConfigParser()
-config.read('config.ini')
+config = configparser.ConfigParser(interpolation=None)
+config.read('config.ini', encoding='utf-8')
 previous_states = [None] # list of previous states to be used for state change detection
 char_ocr_attempts = 0
 tag_ocr_attempts = 0
