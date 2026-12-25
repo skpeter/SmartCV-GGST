@@ -15,13 +15,14 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}
 
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
 jobs:
-  new-characters:
+  find:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
     steps:
       # GitHub turns schedules off after 60 days without commits. This resets that.
       - name: Keep the schedule on
@@ -36,11 +37,22 @@ jobs:
           python-version: '3.12'
 
       - name: Look for new characters in the Steam news
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          python .github/scripts/new_characters.py
+        run: python .github/scripts/new_characters.py --propose
+
+  merge:
+    # After looking for news, so that nothing is added to a pull request while it is being merged.
+    needs: find
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
       - name: Merge the pull request if it is due
-        if: ${{ !cancelled() }}
         run: python .github/scripts/new_content_pr.py
