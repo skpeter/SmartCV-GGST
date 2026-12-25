@@ -61,10 +61,11 @@ def test_adding_names_keeps_the_existing_roster():
     assert nc.read_roster(result) == nc.read_roster(source) + ['Some "One"', "Two"]
 
 
-def test_closed_pr_names_are_remembered_unless_merged():
-    body = nc.pr_body([("Someone", post("Someone joins the roster"))])
-    assert nc.rejected_names([{"mergedAt": None, "body": body}]) == ["Someone"]
-    assert nc.rejected_names([{"mergedAt": "2026-12-25T00:00:00Z", "body": body}]) == []
+def test_pr_description_lists_the_names_and_remembers_them():
+    body = nc.pr_body([("Someone", post("Someone joins the roster")), ("Zoë", post("Zoë joins the roster"))])
+    assert "- **Someone** (character): [Someone joins the roster](https://store.steampowered.com/" in body
+    assert "$" not in body
+    assert nc.proposed_names([{"body": body}, {"body": "written by hand"}]) == ["Someone", "Zoë"]
 
 
 def review(state, association="OWNER", at="2026-12-24T00:00:00Z"):

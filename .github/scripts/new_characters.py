@@ -17,12 +17,15 @@ import unicodedata
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from string import Template
 
 NEWS_URL = (
     "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/"
     "?appid=1384160&count=1000&maxlength=0&feeds=steam_community_announcements"
 )
 ROSTER = Path(__file__).resolve().parents[2] / "ggst.py"
+# Same file in every SmartCV repo that adds content from the news. Keep the copies identical.
+PR_TEMPLATE = Path(__file__).resolve().parents[1] / "new-content-pr.md"
 BRANCH_PREFIX = "new-characters/"
 MERGE_AFTER = timedelta(days=2)
 MAINTAINERS = {"OWNER", "MEMBER", "COLLABORATOR"}
@@ -39,7 +42,7 @@ TITLE_PATTERNS = [
 BODY_PATTERN = r"^(?P<name>[^\n,]+), the \d+(?:st|nd|rd|th) DLC character, is (?:now available|ready to rock)\b"
 LOOKS_LIKE_A_CHARACTER_POST = r"\b(?:new|dlc|playable)\b.*\bcharacter\b|\bjoins the\b"
 VALID_NAME = re.compile(r"[\w .,'’#?!&-]{1,40}")
-MARKER = re.compile(r"<!-- characters: (\[.*?\]) -->")
+MARKER = re.compile(r"<!-- new-content: (\[.*?\]) -->")
 
 
 def words(name):
@@ -114,37 +117,25 @@ def bot_prs(state):
     """PRs opened by this workflow. Fork PRs and other authors are never included."""
     prs = json.loads(run(
         "gh", "pr", "list", "--state", state, "--base", "main", "--limit", "1000", "--json",
-        "number,body,headRefName,headRefOid,author,isCrossRepository,createdAt,isDraft,reviews,mergedAt"))
+        "number,body,headRefName,headRefOid,author,isCrossRepository,createdAt,isDraft,reviews"))
     return [pr for pr in prs if pr["headRefName"].startswith(BRANCH_PREFIX)
             and not pr["isCrossRepository"] and pr["author"]["login"] == "app/github-actions"]
 
 
-def rejected_names(closed_prs):
-    names = []
-    for pr in closed_prs:
-        if not pr["mergedAt"] and (match := MARKER.search(pr["body"])):
-            names += json.loads(match[1])
-    return names
+def proposed_names(prs):
+    """Names in earlier PRs. Rejected ones stay out, and corrected ones aren't added again."""
+    return [name for pr in prs if (match := MARKER.search(pr["body"])) for name in json.loads(match[1])]
 
 
 def pr_body(found):
-    lines = ["Steam news says these characters are out, but `ggst.py` doesn't have them:", ""]
+    """Fill in the shared template. Each item is '- **name** (kind): [post title](link) (date)'."""
+    items = []
     for name, post in found:
         day = datetime.fromtimestamp(post["date"], timezone.utc).date()
         url = f"https://store.steampowered.com/news/app/1384160/view/{post['gid']}"
-        lines.append(f"- **{name}**: [{post['title'].strip()}]({url}) ({day})")
-    lines += [
-        "",
-        "Check that each name matches what the game shows on the versus screen. "
-        "News posts sometimes shorten it (\"Lucy\" for \"Lucy Kushinada\").",
-        "",
-        "**This merges itself after 2 days if the tests pass.** Approve it to merge at the next run "
-        "(every 6 hours). Request changes or convert it to a draft to hold it. "
-        "Close it to reject these names for good.",
-        "",
-        f"<!-- characters: {json.dumps([name for name, _ in found])} -->",
-    ]
-    return "\n".join(lines)
+        items.append(f"- **{name}** (character): [{post['title'].strip()}]({url}) ({day})")
+    return Template(PR_TEMPLATE.read_text(encoding="utf-8")).substitute(
+        items="\n".join(items), names=json.dumps([name for name, _ in found], ensure_ascii=False))
 
 
 def detect(dry_run):
@@ -159,7 +150,7 @@ def detect(dry_run):
         if open_prs := bot_prs("open"):
             print(f"PR {open_prs[0]['number']} is still open, not opening another")
             return
-        roster += rejected_names(bot_prs("closed"))
+        roster += proposed_names(bot_prs("closed"))
     found = find_missing(posts, roster)
     names = [name for name, _ in found]
     print("Missing characters:", ", ".join(names) or "none")
