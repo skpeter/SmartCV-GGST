@@ -1,0 +1,40 @@
+name: New characters
+
+on:
+  schedule:
+    # GitHub can't subscribe to Steam's feed, so check it every 6 hours.
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  new-characters:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Look for new characters in the Steam news
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python .github/scripts/new_characters.py detect
+
+      - name: Merge the PR if it is approved or 2 days old
+        if: ${{ !cancelled() }}
+        run: python .github/scripts/new_characters.py merge
