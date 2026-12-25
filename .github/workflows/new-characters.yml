@@ -33,8 +33,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          python .github/scripts/new_characters.py detect
+          python .github/scripts/new_characters.py
 
-      - name: Merge the PR if it is approved or 2 days old
+      - name: Merge the pull request if it is due
         if: ${{ !cancelled() }}
-        run: python .github/scripts/new_characters.py merge
+        run: python .github/scripts/new_content_pr.py

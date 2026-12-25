@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -59,32 +59,3 @@ def test_adding_names_keeps_the_existing_roster():
     source = nc.ROSTER.read_text(encoding="utf-8")
     result = nc.add_to_roster(source, ['Some "One"', "Two"])
     assert nc.read_roster(result) == nc.read_roster(source) + ['Some "One"', "Two"]
-
-
-def test_pr_description_lists_the_names_and_remembers_them():
-    body = nc.pr_body([("Someone", post("Someone joins the roster")), ("Zoë", post("Zoë joins the roster"))])
-    assert "- **Someone** (character): [Someone joins the roster](https://store.steampowered.com/" in body
-    assert "$" not in body
-    assert nc.proposed_names([{"body": body}, {"body": "written by hand"}]) == ["Someone", "Zoë"]
-
-
-def review(state, association="OWNER", at="2026-12-24T00:00:00Z"):
-    return {"state": state, "authorAssociation": association, "submittedAt": at,
-            "author": {"login": association}}
-
-
-@pytest.mark.parametrize("hours, draft, reviews, merges", [
-    (47, False, [], False),
-    (49, False, [], True),
-    (1, False, [review("APPROVED")], True),
-    (1, False, [review("APPROVED", "NONE")], False),
-    (49, False, [review("CHANGES_REQUESTED")], False),
-    (49, False, [review("CHANGES_REQUESTED"), review("COMMENTED", at="2026-12-24T01:00:00Z")], False),
-    (1, False, [review("CHANGES_REQUESTED"), review("APPROVED", at="2026-12-24T01:00:00Z")], True),
-    (49, False, [review("CHANGES_REQUESTED", "NONE")], True),
-    (49, True, [], False),
-])
-def test_merge_decision(hours, draft, reviews, merges):
-    created = (NOW - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    pr = {"createdAt": created, "isDraft": draft, "reviews": reviews}
-    assert nc.merge_decision(pr, NOW)[0] is merges

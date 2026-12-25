@@ -1,8 +1,7 @@
 """Add newly released characters to ggst.py, based on the game's Steam news.
 
-  detect            open a PR for released characters missing from ggst.py
-  detect --dry-run  only print what would be added
-  merge             merge that PR once approved, or once it is two days old
+  (no options)  open a PR for released characters missing from ggst.py
+  --dry-run     only print what would be added
 
 Every run rescans the whole feed, so there is no "last seen post" to keep track of.
 """
@@ -17,18 +16,16 @@ import unicodedata
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from string import Template
 
+import new_content_pr
+
+APP_ID = 1384160
 NEWS_URL = (
     "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/"
-    "?appid=1384160&count=1000&maxlength=0&feeds=steam_community_announcements"
+    f"?appid={APP_ID}&count=1000&maxlength=0&feeds=steam_community_announcements"
 )
 ROSTER = Path(__file__).resolve().parents[2] / "ggst.py"
-# Same file in every SmartCV repo that adds content from the news. Keep the copies identical.
-PR_TEMPLATE = Path(__file__).resolve().parents[1] / "new-content-pr.md"
 BRANCH_PREFIX = "new-characters/"
-MERGE_AFTER = timedelta(days=2)
-MAINTAINERS = {"OWNER", "MEMBER", "COLLABORATOR"}
 
 TITLE_PATTERNS = [
     # GGST Season5 DLC Character #3 "Ragna the Bloodedge" Available Now!
@@ -42,7 +39,6 @@ TITLE_PATTERNS = [
 BODY_PATTERN = r"^(?P<name>[^\n,]+), the \d+(?:st|nd|rd|th) DLC character, is (?:now available|ready to rock)\b"
 LOOKS_LIKE_A_CHARACTER_POST = r"\b(?:new|dlc|playable)\b.*\bcharacter\b|\bjoins the\b"
 VALID_NAME = re.compile(r"[\w .,'’#?!&-]{1,40}")
-MARKER = re.compile(r"<!-- new-content: (\[.*?\]) -->")
 
 
 def words(name):
@@ -113,31 +109,6 @@ def run(*args):
     return subprocess.run(args, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
 
 
-def bot_prs(state):
-    """PRs opened by this workflow. Fork PRs and other authors are never included."""
-    prs = json.loads(run(
-        "gh", "pr", "list", "--state", state, "--base", "main", "--limit", "1000", "--json",
-        "number,body,headRefName,headRefOid,author,isCrossRepository,createdAt,isDraft,reviews"))
-    return [pr for pr in prs if pr["headRefName"].startswith(BRANCH_PREFIX)
-            and not pr["isCrossRepository"] and pr["author"]["login"] == "app/github-actions"]
-
-
-def proposed_names(prs):
-    """Names in earlier PRs. Rejected ones stay out, and corrected ones aren't added again."""
-    return [name for pr in prs if (match := MARKER.search(pr["body"])) for name in json.loads(match[1])]
-
-
-def pr_body(found):
-    """Fill in the shared template. Each item is '- **name** (kind): [post title](link) (date)'."""
-    items = []
-    for name, post in found:
-        day = datetime.fromtimestamp(post["date"], timezone.utc).date()
-        url = f"https://store.steampowered.com/news/app/1384160/view/{post['gid']}"
-        items.append(f"- **{name}** (character): [{post['title'].strip()}]({url}) ({day})")
-    return Template(PR_TEMPLATE.read_text(encoding="utf-8")).substitute(
-        items="\n".join(items), names=json.dumps([name for name, _ in found], ensure_ascii=False))
-
-
 def detect(dry_run):
     posts = fetch_posts()
     source = ROSTER.read_text(encoding="utf-8")
@@ -147,10 +118,11 @@ def detect(dry_run):
 
     roster = read_roster(source)
     if not dry_run:
-        if open_prs := bot_prs("open"):
+        if open_prs := new_content_pr.list_prs("open"):
             print(f"PR {open_prs[0]['number']} is still open, not opening another")
             return
-        roster += proposed_names(bot_prs("closed"))
+        for pr in new_content_pr.list_prs("closed"):
+            roster += new_content_pr.proposed_names(pr["body"])
     found = find_missing(posts, roster)
     names = [name for name, _ in found]
     print("Missing characters:", ", ".join(names) or "none")
@@ -159,55 +131,20 @@ def detect(dry_run):
 
     ROSTER.write_text(add_to_roster(source, names), encoding="utf-8", newline="\n")
     branch = BRANCH_PREFIX + "-".join(re.findall(r"[a-z0-9]+", " ".join(names).lower()))[:60]
+    body = new_content_pr.describe(
+        names, [new_content_pr.item(name, "character", APP_ID, post) for name, post in found])
     title = f"Add {', '.join(names)}"
     run("git", "switch", "-c", branch)
     run("git", "commit", "-m", title, "--", str(ROSTER))
     # The branch may be left over from a run that failed before opening its PR.
     run("git", "push", "--force", "origin", branch)
-    print(run("gh", "pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", pr_body(found)))
+    print(run("gh", "pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", body))
     # Pushes made with GITHUB_TOKEN don't start other workflows, so ask for the tests.
     run("gh", "workflow", "run", "tests.yml", "--ref", branch)
 
 
-def merge_decision(pr, now):
-    """(should_merge, reason)"""
-    verdicts = {}
-    for review in sorted(pr["reviews"], key=lambda r: r["submittedAt"] or ""):
-        # Anyone can review on a public repo, so only count maintainers.
-        if review["authorAssociation"] in MAINTAINERS and review["state"] != "COMMENTED":
-            verdicts[review["author"]["login"]] = review["state"]
-    if pr["isDraft"]:
-        return False, "it is a draft"
-    if "CHANGES_REQUESTED" in verdicts.values():
-        return False, "changes were requested"
-    if "APPROVED" in verdicts.values():
-        return True, "it was approved"
-    age = now - datetime.fromisoformat(pr["createdAt"].replace("Z", "+00:00"))
-    if age >= MERGE_AFTER:
-        return True, "it has been open for 2 days"
-    return False, f"it can still be reviewed for {MERGE_AFTER - age}"
-
-
-def merge():
-    for pr in bot_prs("open"):
-        number, sha = str(pr["number"]), pr["headRefOid"]
-        should_merge, reason = merge_decision(pr, datetime.now(timezone.utc))
-        print(f"PR {number}: {'merging' if should_merge else 'waiting'}, {reason}")
-        if not should_merge:
-            continue
-        tests = json.loads(run("gh", "run", "list", "--workflow", "tests.yml", "--commit", sha,
-                               "--json", "status,conclusion"))
-        if not tests or tests[0]["conclusion"] != "success":
-            sys.exit(f"::error::PR {number} is due to merge, but its latest tests have not passed")
-        run("gh", "pr", "merge", number, "--merge", "--delete-branch", "--match-head-commit", sha)
-        # Same GITHUB_TOKEN rule: the merge won't start a release by itself.
-        run("gh", "workflow", "run", "python-app.yml", "--ref", "main")
-
-
 if __name__ == "__main__":
-    if sys.argv[1:] == ["merge"]:
-        merge()
-    elif sys.argv[1:] in (["detect"], ["detect", "--dry-run"]):
+    if sys.argv[1:] in ([], ["--dry-run"]):
         detect(dry_run="--dry-run" in sys.argv)
     else:
         sys.exit(__doc__)
