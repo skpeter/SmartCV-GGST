@@ -2,8 +2,9 @@ name: New characters
 
 on:
   schedule:
-    # GitHub can't subscribe to Steam's feed, so check it every 6 hours.
-    - cron: '23 */6 * * *'
+    # GitHub can't subscribe to Steam's feed, so check it once a day.
+    # Release posts usually go up between 06:00 and 11:45 UTC.
+    - cron: '23 12 * * *'
   workflow_dispatch:
 
 permissions:
@@ -20,7 +21,12 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
+      # GitHub turns schedules off after 60 days without commits. This resets that.
+      - name: Keep the schedule on
+        run: gh api -X PUT "repos/$GH_REPO/actions/workflows/new-characters.yml/enable"
+
       - uses: actions/checkout@v4
         with:
           ref: main
