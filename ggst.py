@@ -30,5 +30,8 @@ characters = [
   "Queen Dizzy",
   "Venom",
   "Unika",
-  "Lucy Kushinada"
+  "Lucy Kushinada",
+  "Jam Kuradoberi",
+  "Robo-Ky",
+  "Ragna the Bloodedge"
 ]
